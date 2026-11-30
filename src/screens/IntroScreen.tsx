@@ -8,18 +8,6 @@ interface IntroScreenProps {
 }
 
 export const IntroScreen: React.FC<IntroScreenProps> = ({onStart}) => {
-  const videoRef = React.useRef<HTMLVideoElement | null>(null);
-
-  React.useEffect(() => {
-    const vid = videoRef.current;
-    if (vid) {
-      vid.muted = true;
-      void vid.play().catch(() => {
-        // Fallback to poster if browser blocks autoplay
-      });
-    }
-  }, []);
-
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') {
@@ -35,20 +23,15 @@ export const IntroScreen: React.FC<IntroScreenProps> = ({onStart}) => {
 
   return (
     <main className="relative min-h-dvh w-full overflow-hidden flex flex-col justify-between bg-[#0B2D48]">
-      {/* LAYER 0: Full-bleed continuously looping background video with instant image poster fallback */}
+      {/* LAYER 0: Lightweight cached hero background image (replaces 3.46MB video to save >95% CDN bandwidth) */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
-        <video
-          ref={videoRef}
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="auto"
-          poster="/intro-bg.jpg"
-          className="w-full h-full object-cover object-center select-none"
-        >
-          <source src="/intro-bg.mp4" type="video/mp4" />
-        </video>
+        <img
+          src="/intro-bg.jpg"
+          alt=""
+          loading="eager"
+          decoding="async"
+          className="w-full h-full object-cover object-center select-none scale-[1.03] transition-transform duration-[12000ms]"
+        />
 
         {/* Subtle cinematic edge vignette — keeps the bright Vietnam map & triangle vibrant */}
         <div
