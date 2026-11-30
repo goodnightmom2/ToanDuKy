@@ -51,11 +51,11 @@
       ]
     },
     {
-      "source": "/(.*\\.(?:jpg|jpeg|png|webp|svg|ico|woff2))",
+      "source": "/(.*\\.(?:jpg|jpeg|png|webp|svg|ico|woff2|mp4|webm))",
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "public, max-age=2592000, stale-while-revalidate=86400"
+          "value": "public, max-age=31536000, immutable"
         }
       ]
     },
