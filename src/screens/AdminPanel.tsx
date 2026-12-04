@@ -120,9 +120,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   );
   const [tab, setTab] = React.useState<AdminTab>(() => sanitizeTabForRole(initialTab));
   const [tick, setTick] = React.useState(0);
+  const [syncingStats, setSyncingStats] = React.useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = React.useState<string>('');
   const refresh = () => {
     setTick((t) => t + 1);
     onRefreshApp();
+  };
+  const handleSyncLatestStats = async () => {
+    setSyncingStats(true);
+    try {
+      await dataService.refreshCollectionsForCurrentUser();
+      setLastSyncedAt(new Date().toLocaleTimeString('vi-VN'));
+      refresh();
+    } finally {
+      setSyncingStats(false);
+    }
   };
 
   React.useEffect(() => {
@@ -372,6 +384,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </h1>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={syncingStats}
+            onClick={() => void handleSyncLatestStats()}
+            className="btn-tactile btn-jade text-xs py-2 px-3"
+            title="Tải lại toàn bộ số liệu học sinh & lượt làm bài mới nhất từ Supabase"
+          >
+            <RefreshCw className={`w-4 h-4 ${syncingStats ? 'animate-spin' : ''}`} />
+            {syncingStats ? 'Đang đồng bộ...' : lastSyncedAt ? `Đồng bộ (${lastSyncedAt})` : 'Đồng bộ số liệu'}
+          </button>
           <button type="button" onClick={onPreviewAsStudent} className="btn-tactile btn-gold text-xs py-2 px-3.5">
             <Eye className="w-4 h-4" /> Xem như học viên
           </button>
@@ -428,7 +450,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="notebook-card p-4">
               <p className="text-xs font-bold text-[#5B6B82]">Lượt làm bài thật</p>
               <p className="font-display text-3xl font-extrabold text-[#1F7A6B] tabular-nums mt-1">
-                {dataService.getScopedAttempts(user, false).length}
+                {dataService.getScopedAttempts(user, false).length.toLocaleString('vi-VN')}
+              </p>
+              <p className="text-[11px] text-[#5B6B82] mt-1">
+                {isAdmin ? 'Toàn hệ thống (đã tải đủ phân trang)' : 'Thuộc các lớp bạn phụ trách'}
               </p>
             </div>
             <div className="notebook-card p-4">
