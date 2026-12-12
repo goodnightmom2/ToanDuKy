@@ -12,6 +12,7 @@ import {
   refundQuota,
   resolveApiKeyForCaller,
   resolveLiveModelChain,
+  safeParseAiJson,
   verifyRequestAuth,
 } from '../_shared.ts';
 
@@ -111,22 +112,7 @@ Quy tắc BẮT BUỘC:
 }`;
 
 function parseJsonLoose(raw: string): Record<string, unknown> {
-  const cleaned = String(raw ?? '')
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  try {
-    return JSON.parse(cleaned) as Record<string, unknown>;
-  } catch {
-    // Try locating outermost JSON object `{ ... }`
-    const first = cleaned.indexOf('{');
-    const last = cleaned.lastIndexOf('}');
-    if (first >= 0 && last > first) {
-      return JSON.parse(cleaned.slice(first, last + 1)) as Record<string, unknown>;
-    }
-    throw new Error('JSON_PARSE_FAILED');
-  }
+  return safeParseAiJson<Record<string, unknown>>(raw);
 }
 
 function normalizeFigureBBox(

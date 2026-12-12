@@ -3582,6 +3582,64 @@ export class DataService {
     return true;
   }
 
+  async deleteQuestions(
+    actor: UserAccount,
+    questionIds: string[],
+  ): Promise<{ok: boolean; deletedCount: number; skippedCount: number; error?: string}> {
+    if (!canAccessAdmin(actor)) {
+      return {ok: false, deletedCount: 0, skippedCount: questionIds.length, error: 'Không có quyền xóa câu hỏi.'};
+    }
+    const uniqueIds = Array.from(new Set(questionIds.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueIds.length === 0) {
+      return {ok: false, deletedCount: 0, skippedCount: 0, error: 'Chưa chọn câu hỏi nào để xóa.'};
+    }
+    const isAdminActor = canEditSettingsOrUsers(actor);
+    const allowedIds: string[] = [];
+    for (const id of uniqueIds) {
+      const q = this.db.questions.find((item) => item.id === id);
+      if (!q) continue;
+      const isOwn = q.createdByUid === actor.uid || q.proposedByUid === actor.uid;
+      if (isAdminActor || isOwn) {
+        allowedIds.push(id);
+      }
+    }
+    const skippedCount = uniqueIds.length - allowedIds.length;
+    if (allowedIds.length === 0) {
+      return {
+        ok: false,
+        deletedCount: 0,
+        skippedCount,
+        error: 'Giáo viên chỉ được xóa các câu hỏi do chính mình tạo/nhập. Câu hỏi chung của hệ thống do Admin quản lý.',
+      };
+    }
+
+    if (this.supabase && this.isOnline) {
+      const sb = this.supabase;
+      const tok = await this.getAccessToken();
+      if (tok) {
+        let {error} = await sb.from('questions').delete().in('id', allowedIds);
+        if (error) {
+          await this.getAccessToken(true);
+          const retry = await sb.from('questions').delete().in('id', allowedIds);
+          error = retry.error;
+        }
+        if (error) {
+          return {
+            ok: false,
+            deletedCount: 0,
+            skippedCount,
+            error: `Không thể xóa câu hỏi trên máy chủ Supabase: ${error.message}`,
+          };
+        }
+      }
+    }
+
+    const delSet = new Set(allowedIds);
+    const nextQuestions = this.db.questions.filter((q) => !delSet.has(q.id));
+    this.save({...this.db, questions: nextQuestions});
+    return {ok: true, deletedCount: allowedIds.length, skippedCount};
+  }
+
   setQuestionReviewStatus(
     actor: UserAccount,
     questionIds: string[],

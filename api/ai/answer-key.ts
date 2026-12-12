@@ -10,6 +10,7 @@ import {
   refundQuota,
   resolveApiKeyForCaller,
   resolveLiveModelChain,
+  safeParseAiJson,
   verifyRequestAuth,
 } from '../_shared.ts';
 
@@ -130,14 +131,10 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (!responseText) throw new Error(lastErr || 'Empty answer-key response');
 
-    const cleanedJson = responseText
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-    const parsed = JSON.parse(cleanedJson || '{"entries":[]}') as {
+    const parsed = safeParseAiJson<{
       examCodes?: string[];
       entries?: Array<Record<string, unknown>>;
-    };
+    }>(responseText || '{"entries":[]}');
 
     const entries = (Array.isArray(parsed.entries) ? parsed.entries : []).map((e) => ({
       number: String(e.number ?? '').trim(),

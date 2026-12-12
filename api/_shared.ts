@@ -341,6 +341,100 @@ export function resolveApiKeyForCaller(
   return {ok: true, apiKey: serverKey, usingPersonalKey: false};
 }
 
+export function repairJsonInvalidBackslashes(raw: string): string {
+  let out = '';
+  let inString = false;
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (!inString) {
+      if (ch === '"') inString = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = false;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      const next = raw[i + 1];
+      if (next === undefined) {
+        out += '\\\\';
+        i += 1;
+        continue;
+      }
+      const isValidEscape =
+        next === '"' ||
+        next === '\\' ||
+        next === '/' ||
+        next === 'b' ||
+        next === 'f' ||
+        next === 'n' ||
+        next === 'r' ||
+        next === 't' ||
+        (next === 'u' && /^[0-9a-fA-F]{4}$/.test(raw.slice(i + 2, i + 6)));
+      if (isValidEscape) {
+        out += ch + next;
+        i += 2;
+      } else {
+        // Invalid JSON escape (e.g. \cos, \simeq, \circ, \sqrt, \angle, \Delta, \{, \})
+        out += '\\\\' + next;
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === '\n') {
+      out += '\\n';
+      i += 1;
+      continue;
+    }
+    if (ch === '\r') {
+      out += '\\r';
+      i += 1;
+      continue;
+    }
+    if (ch === '\t') {
+      out += '\\t';
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+export function safeParseAiJson<T = Record<string, unknown>>(raw: string): T {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const tryParse = (candidate: string): T => {
+    try {
+      return JSON.parse(candidate) as T;
+    } catch {
+      const repaired = repairJsonInvalidBackslashes(candidate);
+      return JSON.parse(repaired) as T;
+    }
+  };
+
+  try {
+    return tryParse(cleaned);
+  } catch {
+    const first = cleaned.indexOf('{');
+    const last = cleaned.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      return tryParse(cleaned.slice(first, last + 1));
+    }
+    throw new Error('JSON_PARSE_FAILED');
+  }
+}
+
 export function fixLatexControlChars(val: unknown): string {
   if (typeof val !== 'string') return '';
   const fixedCtrl = val
@@ -348,13 +442,14 @@ export function fixLatexControlChars(val: unknown): string {
     .replace(/\f(?=(?:rac))/g, '\\f')
     .replace(/\r(?=(?:ight|ad|ho))/g, '\\r')
     .replace(/\x08(?=(?:egin|eta|ar))/g, '\\b');
-  // Normalize combining hats/arrows inside $...$ math segments without touching Vietnamese prose outside $...$
+  // Normalize combining hats/arrows & stray `^\circ}` inside $...$ math segments without touching Vietnamese prose
   return fixedCtrl.replace(/\$\$[\s\S]*?\$\$|\$[^$]+\$/g, (mathSeg) =>
     mathSeg
       .replace(/([A-Za-z]{1,4})\s*[\u0302\u0306\u030c\u02c6\u2322\u2323\u0311]/g, '\\widehat{$1}')
       .replace(/([A-Za-z]{1,4})\s*[\u20d7\u20d6\u20e1]/g, '\\overrightarrow{$1}')
       .replace(/([A-Za-z]{1,4})\s*[\u0304\u0305]/g, '\\overline{$1}')
-      .replace(/[\u0300-\u036f\u20d0-\u20ff]/g, ''),
+      .replace(/[\u0300-\u036f\u20d0-\u20ff]/g, '')
+      .replace(/\^\\circ\}/g, '^\\circ '),
   );
 }
 

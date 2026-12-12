@@ -24,6 +24,7 @@ import {
   Sparkles,
   Tags,
   Target,
+  Trash2,
   Unlock,
   UserPlus,
   Users,
@@ -1698,8 +1699,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </button>
                     </div>
 
-                    {isAdmin && (
-                      <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      {selectedQIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              !window.confirm(
+                                `Xác nhận xóa vĩnh viễn ${selectedQIds.length} câu hỏi đã chọn khỏi Ngân hàng đề? (Lịch sử làm bài của học sinh vẫn được giữ nguyên.)`,
+                              )
+                            ) {
+                              return;
+                            }
+                            const res = await dataService.deleteQuestions(user, selectedQIds);
+                            if (!res.ok) {
+                              setBankActionMsg(res.error ?? 'Không thể xóa câu hỏi đã chọn.');
+                            } else {
+                              setBankActionMsg(
+                                res.skippedCount > 0
+                                  ? `Đã xóa ${res.deletedCount} câu hỏi (bỏ qua ${res.skippedCount} câu không thuộc quyền xóa).`
+                                  : `Đã xóa vĩnh viễn ${res.deletedCount} câu hỏi khỏi Ngân hàng đề.`,
+                              );
+                              setSelectedQIds([]);
+                              refresh();
+                            }
+                          }}
+                          className="btn-tactile bg-[#FCE8E6] border-[#C8392B] text-[#99261B] text-xs py-2 px-3"
+                        >
+                          <Trash2 className="w-4 h-4" /> Xóa đã chọn ({selectedQIds.length})
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <>
                         <button
                           type="button"
                           disabled={selectedQIds.length === 0}
@@ -1748,8 +1779,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         >
                           Duyệt câu chờ đã đối chiếu ({pendingQuestionsCount})
                         </button>
-                      </div>
-                    )}
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -2305,7 +2337,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <label className="flex items-start gap-2 cursor-pointer flex-1">
-                        {isAdmin && (
+                        {(isAdmin || q.createdByUid === user.uid || q.proposedByUid === user.uid) && (
                           <input
                             type="checkbox"
                             checked={checked}
@@ -2468,6 +2500,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             className="px-2.5 py-1 rounded-lg bg-[#FFF5E2] border border-[#D98A1F] text-[#8A5108] text-xs font-bold !min-h-[34px]"
                           >
                             {isReplaceProposal ? 'Từ chối đề xuất' : 'Ngừng dùng'}
+                          </button>
+                        )}
+                        {(isAdmin || q.createdByUid === user.uid || q.proposedByUid === user.uid) && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  `Xác nhận xóa vĩnh viễn câu [${q.id}] khỏi Ngân hàng đề? (Dữ liệu lịch sử làm bài của học sinh vẫn được giữ nguyên.)`,
+                                )
+                              ) {
+                                return;
+                              }
+                              const res = await dataService.deleteQuestions(user, [q.id]);
+                              if (!res.ok) {
+                                setBankActionMsg(res.error ?? `Không thể xóa câu [${q.id}].`);
+                              } else {
+                                setBankActionMsg(`Đã xóa câu [${q.id}] khỏi Ngân hàng đề và đồng bộ máy chủ.`);
+                                setSelectedQIds((prev) => prev.filter((id) => id !== q.id));
+                                refresh();
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#FCE8E6] border border-[#C8392B] text-[#99261B] text-xs font-bold !min-h-[34px] inline-flex items-center gap-1"
+                            title="Xóa vĩnh viễn câu hỏi này khỏi Ngân hàng đề"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Xóa
                           </button>
                         )}
                       </div>

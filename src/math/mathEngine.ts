@@ -265,12 +265,43 @@ const MAX_KATEX_CACHE = 600;
  * (e.g. `CAD\u0302` -> `\widehat{CAD}`, `AB\u20D7` -> `\overrightarrow{AB}`)
  * and strips any remaining orphan combining marks so KaTeX never throws ParseError.
  */
+function balanceLatexBraces(expr: string): string {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (ch === '\\' && i + 1 < expr.length && (expr[i + 1] === '{' || expr[i + 1] === '}')) {
+      out += ch + expr[i + 1];
+      i += 1;
+      continue;
+    }
+    if (ch === '{') {
+      depth += 1;
+      out += ch;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        out += ch;
+      }
+      // Drop stray unmatched closing brace (e.g. `56^\circ}16'` from MathType/Word)
+    } else {
+      out += ch;
+    }
+  }
+  if (depth > 0) {
+    out += '}'.repeat(depth);
+  }
+  return out;
+}
+
 export function sanitizeCombiningMarksInLatex(rawLatex: string): string {
-  return String(rawLatex ?? '')
+  const cleaned = String(rawLatex ?? '')
     .replace(/([A-Za-z]{1,4})\s*[\u0302\u0306\u030c\u02c6\u2322\u2323\u0311]/g, '\\widehat{$1}')
     .replace(/([A-Za-z]{1,4})\s*[\u20d7\u20d6\u20e1]/g, '\\overrightarrow{$1}')
     .replace(/([A-Za-z]{1,4})\s*[\u0304\u0305]/g, '\\overline{$1}')
-    .replace(/[\u0300-\u036f\u20d0-\u20ff]/g, '');
+    .replace(/[\u0300-\u036f\u20d0-\u20ff]/g, '')
+    .replace(/\^\\circ\}(?=\d|['′])/g, '^\\circ ');
+  return balanceLatexBraces(cleaned);
 }
 
 /**

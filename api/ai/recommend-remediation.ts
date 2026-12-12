@@ -5,6 +5,7 @@ import {
   PROMPT_VERSION,
   resolveApiKeyForCaller,
   resolveLiveModelChain,
+  safeParseAiJson,
   verifyRequestAuth,
 } from '../_shared.ts';
 
@@ -180,14 +181,13 @@ Quy tắc BẮT BUỘC:
         },
       });
       const rawText = (resp.text ?? '').trim();
-      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-      const parsed = JSON.parse(cleaned) as {
+      const parsed = safeParseAiJson<{
         diagnosis_vi?: string;
         recommended_error_codes?: string[];
         recommended_question_ids?: string[];
         suggested_verify_generator_id?: string;
         teacher_note_draft_vi?: string;
-      };
+      }>(rawText);
 
       const validRecIds = Array.isArray(parsed.recommended_question_ids)
         ? parsed.recommended_question_ids.filter((id) => validIdSet.has(id)).slice(0, 4)
