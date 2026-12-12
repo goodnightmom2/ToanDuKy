@@ -2825,6 +2825,43 @@ export const MaterialImporter: React.FC<MaterialImporterProps> = ({
             );
           })()}
 
+          {(() => {
+            const dupDrafts = visibleDrafts
+              .map((d) => ({draft: d, match: findDuplicateMatch(d, existingQuestions)}))
+              .filter((x) => Boolean(x.match));
+            if (dupDrafts.length === 0) return null;
+            return (
+              <div className="p-3.5 rounded-2xl bg-[#FCE8E6] border-2 border-[#C8392B] text-xs space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-extrabold text-[#99261B] flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    Phát hiện {dupDrafts.length}/{visibleDrafts.length} câu hỏi ĐÃ CÓ SẴN trong Ngân hàng đề!
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dupIdSet = new Set(dupDrafts.map((x) => x.draft.id));
+                      setSelectedIds((prev) => prev.filter((id) => !dupIdSet.has(id)));
+                      setDuplicateDecisions((prev) => {
+                        const next = {...prev};
+                        for (const x of dupDrafts) next[x.draft.id] = 'skip';
+                        return next;
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-[#C8392B] text-[#99261B] font-bold hover:bg-[#FFF5F5]"
+                  >
+                    Bỏ chọn tất cả câu đã có ({dupDrafts.length})
+                  </button>
+                </div>
+                <p className="text-[11px] text-[#7A1E15]">
+                  Các câu trùng bên dưới được đánh dấu <strong>⚠ ĐÃ CÓ TRONG NGÂN HÀNG</strong> và mặc định ở chế độ{' '}
+                  <strong>Bỏ qua</strong> để tránh lưu trùng. Thầy/cô vẫn có thể đổi sang <em>Thay bản cũ</em> hoặc{' '}
+                  <em>Giữ cả hai</em> ở từng câu nếu cần.
+                </p>
+              </div>
+            );
+          })()}
+
           <div className="space-y-4">
             {visibleDrafts.map((item, idx) => {
               const isSelected = selectedIds.includes(item.id);
@@ -2838,9 +2875,13 @@ export const MaterialImporter: React.FC<MaterialImporterProps> = ({
                 <div
                   key={item.id}
                   className={`p-4 rounded-2xl border-2 space-y-3 ${
-                    item.verified_by_code === 'fail' || (item.flags ?? []).includes('figure_missing')
-                      ? 'bg-[#FFF9EE] border-[#D98A1F]'
-                      : 'bg-[#FFFBF0] border-[#D9C293]'
+                    dupMatch
+                      ? 'bg-[#FFF5F4] border-[#C8392B]'
+                      : item.ai_review_verdict === 'mismatch' ||
+                          item.verified_by_code === 'fail' ||
+                          (item.flags ?? []).includes('figure_missing')
+                        ? 'bg-[#FFF9EE] border-[#D98A1F]'
+                        : 'bg-[#FFFBF0] border-[#D9C293]'
                   }`}
                 >
                   {/* Header Metadata & Flags */}
@@ -2865,6 +2906,26 @@ export const MaterialImporter: React.FC<MaterialImporterProps> = ({
                     </label>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {dupMatch && (
+                        <span className="px-2 py-0.5 rounded bg-[#C8392B] text-white font-extrabold">
+                          ⚠ ĐÃ CÓ TRONG NGÂN HÀNG ({Math.round(dupMatch.similarity * 100)}%)
+                        </span>
+                      )}
+                      {item.ai_review_verdict === 'accurate' && (
+                        <span className="px-2 py-0.5 rounded bg-[#E6F6F3] border border-[#2E9C8A] font-bold text-[#145B4F]">
+                          ✓ AI thẩm định: Đúng &amp; hợp lý
+                        </span>
+                      )}
+                      {item.ai_review_verdict === 'needs_check' && (
+                        <span className="px-2 py-0.5 rounded bg-[#FFF4D6] border border-[#D98A1F] font-bold text-[#8A5108]">
+                          ⚠ AI lưu ý: Cần xem lại
+                        </span>
+                      )}
+                      {item.ai_review_verdict === 'mismatch' && (
+                        <span className="px-2 py-0.5 rounded bg-[#FCE8E6] border border-[#C8392B] font-bold text-[#99261B]">
+                          ✕ AI phát hiện sai lệch
+                        </span>
+                      )}
                       {item.verified_by_code === 'pass' ? (
                         <span className="px-2 py-0.5 rounded bg-[#E6F6F3] border border-[#2E9C8A] font-bold text-[#145B4F]">
                           ✓ Đã kiểm bằng code
@@ -2920,12 +2981,12 @@ export const MaterialImporter: React.FC<MaterialImporterProps> = ({
 
                   {/* Duplicate Match Resolution Bar */}
                   {dupMatch && (
-                    <div className="p-2.5 rounded-xl bg-[#FFF5E2] border border-[#D98A1F] text-xs space-y-1.5">
+                    <div className="p-3 rounded-xl bg-[#FCE8E6] border-2 border-[#C8392B] text-xs space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-extrabold text-[#8A5108]">
+                        <span className="font-extrabold text-[#99261B]">
                           {dupMatch.kind === 'exact'
-                            ? `Trùng khớp hoàn toàn với câu [${dupMatch.existingQuestion.id}] trong Ngân hàng`
-                            : `Gần giống (${Math.round(dupMatch.similarity * 100)}%) với câu [${dupMatch.existingQuestion.id}]`}
+                            ? `⚠ Câu hỏi này ĐÃ CÓ TRONG NGÂN HÀNG ĐỀ — Trùng 100% với câu [${dupMatch.existingQuestion.id}] (${dupMatch.existingQuestion.review_status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'})`
+                            : `⚠ Câu hỏi này ĐÃ CÓ TRONG NGÂN HÀNG ĐỀ — Giống ${Math.round(dupMatch.similarity * 100)}% với câu [${dupMatch.existingQuestion.id}] (${dupMatch.existingQuestion.review_status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'})`}
                         </span>
                         <select
                           value={duplicateDecisions[item.id] ?? 'skip'}
@@ -2935,16 +2996,50 @@ export const MaterialImporter: React.FC<MaterialImporterProps> = ({
                               [item.id]: e.target.value as 'skip' | 'replace' | 'keep_both',
                             }))
                           }
-                          className="px-2 py-1 rounded-lg bg-white border border-[#CBB17D] font-bold text-[#14284A]"
+                          className="px-2 py-1 rounded-lg bg-white border border-[#C8392B] font-bold text-[#14284A]"
                         >
-                          <option value="skip">Bỏ qua (không trùng)</option>
+                          <option value="skip">Bỏ qua (giữ câu đã có trong ngân hàng)</option>
                           <option value="replace">Thay bản cũ (tạo phiên bản mới)</option>
                           <option value="keep_both">Giữ cả hai</option>
                         </select>
                       </div>
-                      <p className="text-[11px] text-[#5B6B82] line-clamp-2">
-                        <strong>Bản đang có:</strong> <MathText text={dupMatch.existingQuestion.stem_vi} />
+                      <p className="text-[11px] text-[#5B221B] line-clamp-3">
+                        <strong>Bản đang có trong Ngân hàng [{dupMatch.existingQuestion.id}]:</strong>{' '}
+                        <MathText text={dupMatch.existingQuestion.stem_vi} />
                       </p>
+                    </div>
+                  )}
+
+                  {/* AI Independent Accuracy Verdict Box (Proposal / Teacher decision) */}
+                  {(item.ai_review_verdict || item.ai_review_note_vi) && (
+                    <div
+                      className={`p-2.5 rounded-xl border text-xs space-y-1 ${
+                        item.ai_review_verdict === 'mismatch'
+                          ? 'bg-[#FCE8E6] border-[#C8392B] text-[#99261B]'
+                          : item.ai_review_verdict === 'needs_check'
+                            ? 'bg-[#FFF5E2] border-[#D98A1F] text-[#7A4606]'
+                            : 'bg-[#EBF9F6] border-[#2E9C8A] text-[#145B4F]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold">
+                        <span>
+                          {item.ai_review_verdict === 'mismatch'
+                            ? '✕ Nhận định AI: Phát hiện sai lệch giữa đề bài, đáp án hoặc lời giải gốc'
+                            : item.ai_review_verdict === 'needs_check'
+                              ? '⚠ Nhận định AI: Cần giáo viên rà soát lại đề bài / đáp án / lời giải'
+                              : '✓ Nhận định AI: Câu hỏi, đáp án và lời giải gốc hợp lý, chính xác'}
+                        </span>
+                        {item.ai_suggested_answer && (
+                          <span className="px-2 py-0.5 rounded bg-white/85 border border-current/25 text-[11px]">
+                            Đáp án AI kiểm tra: <strong>{item.ai_suggested_answer}</strong>
+                          </span>
+                        )}
+                      </div>
+                      {item.ai_review_note_vi && (
+                        <div className="text-[11px] leading-relaxed">
+                          <MathText text={item.ai_review_note_vi} />
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -3392,11 +3487,83 @@ export const MaterialImporter: React.FC<MaterialImporterProps> = ({
                         </p>
                       )}
 
-                      {item.solution_vi && (
-                        <p className="text-[#1F7A6B]">
-                          <strong>Lời giải:</strong> <MathText text={item.solution_vi} />
-                        </p>
-                      )}
+                      {/* Active Solution (Original file solution preserved by default) + Optional AI Suggested Solution */}
+                      {(() => {
+                        const hasOriginal = Boolean(item.original_solution_vi?.trim());
+                        const hasAiSuggestion = Boolean(item.ai_suggested_solution_vi?.trim());
+                        const isUsingAiSuggestion =
+                          hasAiSuggestion &&
+                          item.solution_vi.trim() === item.ai_suggested_solution_vi!.trim() &&
+                          (!hasOriginal ||
+                            item.original_solution_vi!.trim() !== item.ai_suggested_solution_vi!.trim());
+                        return (
+                          <div className="space-y-1.5">
+                            {item.solution_vi ? (
+                              <div className="p-2 rounded-lg bg-[#F4FBF9] border border-[#BFE3DC] text-[#145B4F] space-y-1">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <span className="font-extrabold">
+                                    Lời giải đang dùng{' '}
+                                    <span className="font-semibold text-[11px] text-[#2E7D6B]">
+                                      {isUsingAiSuggestion
+                                        ? '(Đang dùng đề xuất của AI)'
+                                        : hasOriginal
+                                          ? '(Giữ nguyên từ file đề gốc)'
+                                          : ''}
+                                    </span>
+                                  </span>
+                                  {isUsingAiSuggestion && hasOriginal && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateDraft(item.id, (prev) => ({
+                                          ...prev,
+                                          solution_vi: prev.original_solution_vi ?? prev.solution_vi,
+                                        }))
+                                      }
+                                      className="px-2 py-0.5 rounded bg-white border border-[#2E9C8A] text-[11px] font-bold text-[#145B4F] hover:bg-[#E6F6F3]"
+                                    >
+                                      Giữ lại lời giải gốc trong file
+                                    </button>
+                                  )}
+                                </div>
+                                <div>
+                                  <MathText text={item.solution_vi} />
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-[#8A5108] italic">
+                                File đề gốc chưa có lời giải cho câu này.
+                              </p>
+                            )}
+
+                            {hasAiSuggestion && !isUsingAiSuggestion && (
+                              <div className="p-2 rounded-lg bg-[#EEF6FF] border border-[#9EC5FE] text-[#14437A] space-y-1">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <span className="font-extrabold text-[11px] flex items-center gap-1">
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    Đề xuất lời giải từ AI (tùy chọn — giáo viên có thể dùng hoặc giữ nguyên lời giải gốc)
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateDraft(item.id, (prev) => ({
+                                        ...prev,
+                                        solution_vi: prev.ai_suggested_solution_vi ?? prev.solution_vi,
+                                      }))
+                                    }
+                                    className="px-2 py-0.5 rounded bg-[#14437A] text-white text-[11px] font-bold hover:bg-[#1D5CA3]"
+                                  >
+                                    Dùng lời giải đề xuất của AI
+                                  </button>
+                                </div>
+                                <div className="text-[11px]">
+                                  <MathText text={item.ai_suggested_solution_vi!} />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <p className="text-[11px] text-[#5B6B82]">
                         <strong>Gợi ý 1:</strong> <MathText text={item.hints_vi[0] ?? '—'} /> ·{' '}
                         <strong>Gợi ý 2:</strong> <MathText text={item.hints_vi[1] ?? '—'} />

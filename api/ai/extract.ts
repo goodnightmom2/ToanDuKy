@@ -72,7 +72,14 @@ Quy tắc BẮT BUỘC:
 (6) Trích givens (a, b, c, A_deg, B_deg, C_deg, R, r, S, d, alpha_deg, beta_deg, trig_fn, trig_value, quadrant, target, unit, decimal_places) để máy tự giải kiểm chứng.
 (7) Phân loại theo danh mục taxonomy kèm theo: topic ("NEN"|"LG"|"COS"|"SIN"|"DT"|"MH"|"OUT"), pattern_id, level (1–4), skill_ids, anticipated_error_ids (E01–E12), hints_vi đúng 2 mức (mức 1 KHÔNG lộ đáp án), confidence (0..1), ai_reason. Ngoài Chương III -> topic="OUT", pattern_id="OUT-00".
 (8) Nếu trang có bảng "Đáp án / Lời giải": trả thêm mảng answer_key = [{"number":"1","part":"I","examCode":"","answer":"A","solution_vi":"...","page_pdf":1}].
-(9) Lược đồ JSON BẮT BUỘC trả về:
+(9) THẨM ĐỊNH ĐỘC LẬP & BẢO TOÀN LỜI GIẢI GỐC (RẤT QUAN TRỌNG):
+    - "solution_vi": BẮT BUỘC GIỮ NGUYÊN lời giải gốc có trong tệp đề đưa lên (chỉ chuẩn hóa ký hiệu LaTeX cho đẹp, KHÔNG tự ý viết lại hay xóa lời giải gốc của giáo viên). Nếu tệp đề KHÔNG có lời giải gốc thì để "solution_vi": "".
+    - Tự giải độc lập để kiểm tra xem đề bài có hợp lệ về mặt Toán học không (điều kiện tam giác, góc 0°–180°, đủ dữ kiện) và đáp án + lời giải gốc trong tệp có khớp và chính xác không:
+      • "ai_review_verdict": "accurate" (đề bài hợp lệ, đáp án và lời giải gốc chính xác), "needs_check" (thiếu đáp án/lời giải gốc hoặc có điểm cần giáo viên rà soát lại), hoặc "mismatch" (phát hiện sai lệch giữa đề bài, đáp án gốc hoặc lời giải gốc).
+      • "ai_review_note_vi": Nhận định ngắn gọn 1–2 câu nêu rõ câu hỏi, đáp án và lời giải gốc đã đúng chưa; nếu có lỗi sai hoặc thiếu bước thì chỉ rõ vị trí sai.
+      • "ai_suggested_solution_vi": Đề xuất lời giải chuẩn của AI CHỈ KHI tệp gốc chưa có lời giải, lời giải gốc bị sai/thiếu bước, hoặc có cách trình bày ngắn gọn hơn để giáo viên tùy chọn dùng; nếu lời giải gốc đã chính xác và rõ ràng thì có thể để "" (hoặc ghi lời giải tham khảo ngắn).
+      • "ai_suggested_answer": Đáp án chuẩn mà AI tự giải kiểm chứng được (ví dụ "B" hoặc "20,78 m").
+(10) Lược đồ JSON BẮT BUỘC trả về:
 {
   "items": [
     {
@@ -87,7 +94,11 @@ Quy tắc BẮT BUỘC:
       "expected_numeric": null,
       "decimal_places": 1,
       "unit": "m",
-      "solution_vi": "...",
+      "solution_vi": "(Giữ nguyên lời giải gốc trong file đề nếu có, để rỗng nếu file không có lời giải)",
+      "ai_review_verdict": "accurate",
+      "ai_review_note_vi": "Đề bài đủ dữ kiện; đáp án và lời giải gốc khớp với kết quả kiểm tra độc lập.",
+      "ai_suggested_solution_vi": "",
+      "ai_suggested_answer": "A",
       "needs_figure": false,
       "figure_image_index": null,
       "figure_spec": null,
@@ -448,10 +459,19 @@ export async function POST(request: Request): Promise<Response> {
         typeof item.figure_image_index === 'number' && Number.isFinite(item.figure_image_index) && item.figure_image_index >= 1
           ? Math.round(item.figure_image_index)
           : undefined;
+      const rawVerdict = String(item.ai_review_verdict ?? '').trim().toLowerCase();
+      const aiReviewVerdict =
+        rawVerdict === 'accurate' || rawVerdict === 'needs_check' || rawVerdict === 'mismatch'
+          ? rawVerdict
+          : undefined;
       return {
         ...item,
         stem_latex: fixLatexControlChars(item.stem_latex ?? item.stem_vi).replace(/\s*\[HÌNH_VẼ_\d+\]\s*/g, ' ').trim(),
         solution_vi: fixLatexControlChars(item.solution_vi),
+        ai_review_verdict: aiReviewVerdict,
+        ai_review_note_vi: fixLatexControlChars(item.ai_review_note_vi),
+        ai_suggested_solution_vi: fixLatexControlChars(item.ai_suggested_solution_vi),
+        ai_suggested_answer: fixLatexControlChars(item.ai_suggested_answer),
         source_excerpt: fixLatexControlChars(item.source_excerpt),
         figure_bbox: normalizeFigureBBox(item.figure_bbox, pagePdf),
         figure_image_index: figIdx,

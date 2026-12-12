@@ -429,6 +429,12 @@ export interface QuestionItem {
   formula_image?: FormulaImageFallback;
   question_bbox?: FigureBBox;
   double_check_text?: string;
+  // AI independent accuracy review & optional suggested solution (never overwrites original file solution unless teacher accepts)
+  original_solution_vi?: string;
+  ai_review_verdict?: 'accurate' | 'needs_check' | 'mismatch';
+  ai_review_note_vi?: string;
+  ai_suggested_solution_vi?: string;
+  ai_suggested_answer?: string;
 }
 
 export interface AttemptRecord {

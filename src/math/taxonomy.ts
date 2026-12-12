@@ -1,7 +1,7 @@
 import {JOURNEY_MILESTONES} from '../journey.ts';
 import type {MocId, QuestionItem, SkillCluster, TaxonomyPattern, TaxonomyTopic} from '../types.ts';
 
-export const PROMPT_VERSION = 'v2.8';
+export const PROMPT_VERSION = 'v2.9';
 
 /**
  * 26 default Chapter III taxonomy patterns from Appendix A.
@@ -220,7 +220,7 @@ export function findDuplicateMatch(
   let bestNear: DuplicateMatchInfo | null = null;
   for (const ex of existingBank) {
     const sim = computeStemSimilarity(candidate.stem_vi, ex.stem_vi);
-    if (sim >= 0.9 && (!bestNear || sim > bestNear.similarity)) {
+    if (sim >= 0.82 && (!bestNear || sim > bestNear.similarity)) {
       bestNear = {kind: 'near', similarity: sim, existingQuestion: ex};
     }
   }

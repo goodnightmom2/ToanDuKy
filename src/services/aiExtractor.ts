@@ -43,6 +43,10 @@ export interface RawAiExtractedQuestion {
   decimal_places?: number;
   unit?: string;
   solution_vi?: string;
+  ai_review_verdict?: 'accurate' | 'needs_check' | 'mismatch';
+  ai_review_note_vi?: string;
+  ai_suggested_solution_vi?: string;
+  ai_suggested_answer?: string;
   needs_figure?: boolean;
   figure_image_index?: number;
   figure_spec?: FigureSpec;
@@ -385,6 +389,18 @@ export function mapV2ExtractedToQuestionDrafts(
       expected_answer: expectedAnswer,
       fixedUnitLabel: qType === 'numeric' ? formatUnit(it.unit ?? it.givens?.unit) : undefined,
       solution_vi: String(it.solution_vi ?? '').trim(),
+      original_solution_vi: String(it.solution_vi ?? '').trim() || undefined,
+      ai_review_verdict:
+        it.ai_review_verdict === 'accurate' ||
+        it.ai_review_verdict === 'needs_check' ||
+        it.ai_review_verdict === 'mismatch'
+          ? it.ai_review_verdict
+          : undefined,
+      ai_review_note_vi: it.ai_review_note_vi ? String(it.ai_review_note_vi).trim() : undefined,
+      ai_suggested_solution_vi: it.ai_suggested_solution_vi
+        ? String(it.ai_suggested_solution_vi).trim()
+        : undefined,
+      ai_suggested_answer: it.ai_suggested_answer ? String(it.ai_suggested_answer).trim() : undefined,
       anticipated_error_ids:
         Array.isArray(it.anticipated_error_ids) && it.anticipated_error_ids.length > 0
           ? it.anticipated_error_ids.map(String)
