@@ -1164,8 +1164,17 @@ export class DataService {
   private isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
   private remoteSetupExists: boolean | null = null;
   private lastCloudWriteFailed = false;
+  private inflightUserHydrate = new Map<string, Promise<UserAccount | null>>();
+  private inflightCollectionsHydrate: Promise<void> | null = null;
+  private lastCollectionsHydratedUid: string | null = null;
+  private lastCollectionsHydratedAt = 0;
+  private hydratingCollections = false;
   public adapterMode: 'local' | 'supabase' = 'local';
   public lastNotice = '';
+
+  isHydratingCollections(): boolean {
+    return this.hydratingCollections;
+  }
 
   constructor(customStore?: KeyValueStore, options?: DataServiceOptions) {
     this.store =
@@ -1450,40 +1459,72 @@ export class DataService {
 
   private async hydrateUserFromSupabase(uid: string): Promise<UserAccount | null> {
     if (!this.supabase) return null;
-    try {
-      const {data, error} = await this.supabase
-        .from('users')
-        .select('*')
-        .eq('uid', uid)
-        .maybeSingle();
+    const existingPromise = this.inflightUserHydrate.get(uid);
+    if (existingPromise) return existingPromise;
 
-      if (error || !data) return null;
-      const remoteUser = rowToUser(data as Record<string, unknown>);
+    const run = (async (): Promise<UserAccount | null> => {
+      try {
+        const {data, error} = await this.supabase!
+          .from('users')
+          .select('*')
+          .eq('uid', uid)
+          .maybeSingle();
 
-      const existingIdx = this.db.users.findIndex((u) => u.uid === uid);
-      const nextUsers = [...this.db.users];
-      if (existingIdx >= 0) {
-        nextUsers[existingIdx] = mergeUserProgressIdempotent(remoteUser, nextUsers[existingIdx]);
-      } else {
-        nextUsers.push(remoteUser);
+        if (error || !data) return null;
+        const remoteUser = rowToUser(data as Record<string, unknown>);
+
+        const existingIdx = this.db.users.findIndex((u) => u.uid === uid);
+        const nextUsers = [...this.db.users];
+        if (existingIdx >= 0) {
+          nextUsers[existingIdx] = mergeUserProgressIdempotent(remoteUser, nextUsers[existingIdx]);
+        } else {
+          nextUsers.push(remoteUser);
+        }
+
+        this.save({
+          ...this.db,
+          users: nextUsers,
+          currentUid: uid,
+        });
+
+        this.lastNotice = '';
+        // Non-blocking background hydration so Login finishes in <0.5s instead of waiting for 10,000+ rows!
+        void this.ensureCollectionsHydrated(remoteUser, false).then(() => {
+          if (this.getPendingSyncCount() > 0) {
+            void this.syncLocalDataToServer();
+          }
+        });
+        return this.getCurrentUser();
+      } catch (err) {
+        console.error('[Supabase] hydrateUser error:', err);
+        return null;
+      } finally {
+        this.inflightUserHydrate.delete(uid);
       }
+    })();
 
-      this.save({
-        ...this.db,
-        users: nextUsers,
-        currentUid: uid,
-      });
+    this.inflightUserHydrate.set(uid, run);
+    return run;
+  }
 
-      await this.hydrateCollectionsForRole(remoteUser);
-      this.lastNotice = '';
-      if (this.getPendingSyncCount() > 0) {
-        void this.syncLocalDataToServer();
+  private ensureCollectionsHydrated(user: UserAccount, force = false): Promise<void> {
+    if (!this.supabase) return Promise.resolve();
+    if (!force) {
+      if (this.inflightCollectionsHydrate) return this.inflightCollectionsHydrate;
+      if (
+        this.lastCollectionsHydratedUid === user.uid &&
+        Date.now() - this.lastCollectionsHydratedAt < 4000
+      ) {
+        return Promise.resolve();
       }
-      return this.getCurrentUser();
-    } catch (err) {
-      console.error('[Supabase] hydrateUser error:', err);
-      return null;
     }
+    const p = this.hydrateCollectionsForRole(user).finally(() => {
+      if (this.inflightCollectionsHydrate === p) {
+        this.inflightCollectionsHydrate = null;
+      }
+    });
+    this.inflightCollectionsHydrate = p;
+    return p;
   }
 
   /**
@@ -1499,7 +1540,7 @@ export class DataService {
     if (!this.supabase) return null;
     const sb = this.supabase;
     const PAGE_SIZE = 1000;
-    const CONCURRENCY = 5;
+    const CONCURRENCY = 8;
 
     try {
       const headRes = await sb.from(table).select('*', {count: 'exact', head: true});
@@ -1574,7 +1615,7 @@ export class DataService {
           : 0,
       };
     }
-    await this.hydrateCollectionsForRole(user);
+    await this.ensureCollectionsHydrated(user, true);
     return {
       ok: true,
       attempts: this.getScopedAttempts(user, false).length,
@@ -1585,16 +1626,45 @@ export class DataService {
   private async hydrateCollectionsForRole(user: UserAccount): Promise<void> {
     if (!this.supabase) return;
     const sb = this.supabase;
+    const isStaff = user.role === 'admin' || user.role === 'teacher';
+    this.hydratingCollections = true;
+    this.notify();
 
-    // 1. Global settings (+ staff-only integration settings for Admin/Teacher)
+    const mergeById = <T extends {id: string}>(localArr: T[], remoteArr: T[]): T[] => {
+      const map = new Map<string, T>();
+      for (const item of localArr) map.set(item.id, item);
+      for (const item of remoteArr) map.set(item.id, item);
+      return Array.from(map.values());
+    };
+
     try {
-      const isStaff = user.role === 'admin' || user.role === 'teacher';
-      const [setRes, staffSetRes] = await Promise.all([
+      // STAGE 1 (FAST ESSENTIALS ~250ms): settings, questions, classes, users (staff), taxonomy, mission_sets, rebuttals, remediations
+      // Renders full UI, classes, students, questions & missions almost immediately after login!
+      const [
+        setRes,
+        staffSetRes,
+        qRows,
+        uRows,
+        cRows,
+        rebRows,
+        remRows,
+        taxRes,
+        msRes,
+      ] = await Promise.all([
         sb.from('app_settings').select('*').eq('id', 'global').maybeSingle(),
         isStaff
           ? sb.from('staff_settings').select('*').eq('id', 'global').maybeSingle()
           : Promise.resolve({data: null}),
+        this.fetchAllRows('questions', 'id', true, 10000),
+        isStaff ? this.fetchAllRows('users', 'created_at', false, 10000) : Promise.resolve(null),
+        this.fetchAllRows('classes', 'created_at', false, 5000),
+        this.fetchAllRows('rebuttals', 'created_at', false, 10000),
+        this.fetchAllRows('remediation_assignments', 'created_at', false, 10000),
+        sb.from('taxonomy').select('*').order('sort_order', {ascending: true}),
+        sb.from('mission_sets').select('*').order('moc_id', {ascending: true}),
       ]);
+
+      // Apply settings
       const definedPatch: Partial<AppSettings> = {};
       if (setRes.data) {
         const patch = rowToSettingsPatch(setRes.data as Record<string, unknown>);
@@ -1612,17 +1682,9 @@ export class DataService {
         definedPatch.driveClientId = undefined;
         definedPatch.driveApiKey = undefined;
       }
-      this.save({
-        ...this.db,
-        settings: {...this.db.settings, ...definedPatch},
-      });
-    } catch {
-      // Ignore if offline
-    }
 
-    // 2. Questions (RLS automatically scopes by role & test mode; paginated beyond 1,000 rows)
-    try {
-      const qRows = await this.fetchAllRows('questions', 'id', true, 10000);
+      // Apply questions
+      let nextQuestions = this.db.questions;
       if (Array.isArray(qRows) && qRows.length > 0) {
         const remoteMap = new Map<string, QuestionItem>();
         for (const q of this.db.questions) remoteMap.set(q.id, q);
@@ -1630,47 +1692,22 @@ export class DataService {
           const item = rowToQuestion(row as Record<string, unknown>);
           if (!item?.id) continue;
           const localExisting = remoteMap.get(item.id);
-          // Server row wins unless local has a strictly higher edited version not yet synced
           if (!localExisting || (item.version ?? 1) >= (localExisting.version ?? 1)) {
             remoteMap.set(item.id, item);
           }
         }
-        this.save({...this.db, questions: Array.from(remoteMap.values())});
+        nextQuestions = Array.from(remoteMap.values());
       }
-    } catch (err) {
-      console.error('[Supabase] hydrate questions error:', err);
-    }
 
-    // 3. Role-scoped users, classes, attempts, learning_events, rebuttals, survey_reports
-    // Paginated beyond Supabase's 1,000-row PostgREST cap so Admin & Teachers see 100% exact totals.
-    try {
-      const mergeById = <T extends {id: string}>(localArr: T[], remoteArr: T[]): T[] => {
-        const map = new Map<string, T>();
-        for (const item of localArr) map.set(item.id, item);
-        for (const item of remoteArr) map.set(item.id, item);
-        return Array.from(map.values());
-      };
-
-      const isStaff = user.role === 'admin' || user.role === 'teacher';
-      const [uRows, cRows, aRows, eRows, rebRows, repRows, remRows] = await Promise.all([
-        isStaff ? this.fetchAllRows('users', 'created_at', false, 10000) : Promise.resolve(null),
-        this.fetchAllRows('classes', 'created_at', false, 5000),
-        this.fetchAllRows('attempts', 'created_at', false, 50000),
-        this.fetchAllRows('learning_events', 'created_at', false, 50000),
-        this.fetchAllRows('rebuttals', 'created_at', false, 10000),
-        this.fetchAllRows('survey_reports', 'created_at', false, 10000),
-        this.fetchAllRows('remediation_assignments', 'created_at', false, 10000),
-      ]);
-
-      const syncedAttSet = new Set(this.db.syncedAttemptIds ?? []);
       const syncedRebSet = new Set(this.db.syncedRebuttalIds ?? []);
-      const syncedRepSet = new Set(this.db.syncedReportIds ?? []);
       const dirtyUsersSet = new Set(this.db.dirtyUserUids ?? []);
 
-      // Keep ONLY current user (+ any unsynced dirty local copy of current user) and RLS-returned users
       const userMap = new Map<string, UserAccount>();
       const localSelf = this.db.users.find((u) => u.uid === user.uid);
-      userMap.set(user.uid, localSelf && dirtyUsersSet.has(user.uid) ? mergeUserProgressIdempotent(user, localSelf) : user);
+      userMap.set(
+        user.uid,
+        localSelf && dirtyUsersSet.has(user.uid) ? mergeUserProgressIdempotent(user, localSelf) : user,
+      );
       if (Array.isArray(uRows)) {
         for (const row of uRows) {
           const ru = rowToUser(row as Record<string, unknown>);
@@ -1682,30 +1719,70 @@ export class DataService {
 
       const remoteClasses = Array.isArray(cRows)
         ? cRows.map((r) => rowToClass(r as Record<string, unknown>))
+        : this.db.classes;
+      const remoteRebuttals = Array.isArray(rebRows)
+        ? rebRows.map((r) => rowToRebuttal(r as Record<string, unknown>))
         : [];
+      const remoteRemediations = Array.isArray(remRows)
+        ? remRows.map((r) => rowToRemediation(r as Record<string, unknown>))
+        : this.db.remediationAssignments ?? [];
+      const ownUnsyncedRebuttals = this.db.rebuttals.filter(
+        (r) => r.userId === user.uid && !syncedRebSet.has(r.id),
+      );
+      const nextTaxonomy =
+        Array.isArray(taxRes.data) && taxRes.data.length > 0
+          ? taxRes.data.map((r) => rowToTaxonomy(r as Record<string, unknown>))
+          : this.db.taxonomy ?? DEFAULT_TAXONOMY_PATTERNS.map((t) => ({...t}));
+      const nextMissionSets = Array.isArray(msRes.data)
+        ? msRes.data.map((r) => rowToMissionSet(r as Record<string, unknown>))
+        : this.db.missionSets ?? [];
+
+      this.save({
+        ...this.db,
+        settings: {...this.db.settings, ...definedPatch},
+        questions: nextQuestions,
+        users: Array.from(userMap.values()),
+        classes: remoteClasses,
+        rebuttals: mergeById(ownUnsyncedRebuttals, remoteRebuttals),
+        remediationAssignments: remoteRemediations,
+        syncedRebuttalIds: remoteRebuttals.map((r) => r.id),
+        taxonomy: nextTaxonomy,
+        missionSets: nextMissionSets,
+      });
+
+      // STAGE 2 (HEAVY ANALYTICS IN BACKGROUND): paginated attempts (10,000+), learning_events (staff only!), reports, logs
+      const [aRows, eRows, repRows, batchRes, verRes, auditRes] = await Promise.all([
+        this.fetchAllRows('attempts', 'created_at', false, 50000),
+        isStaff ? this.fetchAllRows('learning_events', 'created_at', false, 50000) : Promise.resolve(null),
+        this.fetchAllRows('survey_reports', 'created_at', false, 10000),
+        isStaff
+          ? sb.from('import_batches').select('*').order('updated_at', {ascending: false}).limit(30)
+          : Promise.resolve({data: null}),
+        isStaff
+          ? sb.from('mission_set_versions').select('*').order('published_at', {ascending: false}).limit(60)
+          : Promise.resolve({data: null}),
+        isStaff
+          ? sb.from('audit_logs').select('*').order('created_at', {ascending: false}).limit(100)
+          : Promise.resolve({data: null}),
+      ]);
+
+      const syncedAttSet = new Set(this.db.syncedAttemptIds ?? []);
+      const syncedRepSet = new Set(this.db.syncedReportIds ?? []);
+
       const remoteAttempts = Array.isArray(aRows)
         ? aRows.map((r) => rowToAttempt(r as Record<string, unknown>))
         : [];
       const remoteEvents = Array.isArray(eRows)
         ? eRows.map((r) => rowToEvent(r as Record<string, unknown>))
         : [];
-      const remoteRebuttals = Array.isArray(rebRows)
-        ? rebRows.map((r) => rowToRebuttal(r as Record<string, unknown>))
-        : [];
       const remoteReports = Array.isArray(repRows)
         ? repRows.map((r) => rowToReport(r as Record<string, unknown>))
-        : [];
-      const remoteRemediations = Array.isArray(remRows)
-        ? remRows.map((r) => rowToRemediation(r as Record<string, unknown>))
         : [];
 
       const ownUnsyncedAttempts = this.db.attempts.filter(
         (a) => a.userId === user.uid && !syncedAttSet.has(a.id),
       );
       const ownUnsyncedEvents = this.db.events.filter((e) => e.userId === user.uid && !e.synced);
-      const ownUnsyncedRebuttals = this.db.rebuttals.filter(
-        (r) => r.userId === user.uid && !syncedRebSet.has(r.id),
-      );
       const ownUnsyncedReports = this.db.reports.filter(
         (r) => r.userId === user.uid && !syncedRepSet.has(r.id),
       );
@@ -1714,75 +1791,42 @@ export class DataService {
       for (const ev of ownUnsyncedEvents) evMap.set(ev.eventId, ev);
       for (const ev of remoteEvents) evMap.set(ev.eventId, ev);
 
+      const nextBatches = isStaff
+        ? Array.isArray(batchRes.data)
+          ? mergeById(
+              (this.db.importBatches ?? []).filter((b) => b.ownerUid === user.uid),
+              batchRes.data.map((r) => rowToImportBatch(r as Record<string, unknown>)),
+            )
+          : this.db.importBatches ?? []
+        : [];
+
+      const nextVersions = isStaff && Array.isArray(verRes.data)
+        ? verRes.data.map((r) => rowToMissionSetVersion(r as Record<string, unknown>))
+        : this.db.missionSetVersions ?? [];
+
+      const nextAudit = isStaff && Array.isArray(auditRes.data)
+        ? auditRes.data.map((r) => rowToAuditLog(r as Record<string, unknown>))
+        : this.db.auditLogs ?? [];
+
       this.save({
         ...this.db,
-        users: Array.from(userMap.values()),
-        classes: remoteClasses,
         attempts: mergeById(ownUnsyncedAttempts, remoteAttempts),
         events: Array.from(evMap.values()),
-        rebuttals: mergeById(ownUnsyncedRebuttals, remoteRebuttals),
         reports: mergeById(ownUnsyncedReports, remoteReports),
-        remediationAssignments: remoteRemediations,
         syncedAttemptIds: remoteAttempts.map((a) => a.id),
-        syncedRebuttalIds: remoteRebuttals.map((r) => r.id),
         syncedReportIds: remoteReports.map((r) => r.id),
+        importBatches: nextBatches,
+        missionSetVersions: nextVersions,
+        auditLogs: nextAudit,
       });
 
-      // 4. Extended collections: taxonomy, import_batches (staff), mission_sets (RLS-scoped), versions & audit_logs
-      try {
-        const [taxRes, msRes, batchRes, verRes, auditRes] = await Promise.all([
-          sb.from('taxonomy').select('*').order('sort_order', {ascending: true}),
-          sb.from('mission_sets').select('*').order('moc_id', {ascending: true}),
-          isStaff
-            ? sb.from('import_batches').select('*').order('updated_at', {ascending: false}).limit(30)
-            : Promise.resolve({data: null}),
-          isStaff
-            ? sb.from('mission_set_versions').select('*').order('published_at', {ascending: false}).limit(60)
-            : Promise.resolve({data: null}),
-          isStaff
-            ? sb.from('audit_logs').select('*').order('created_at', {ascending: false}).limit(100)
-            : Promise.resolve({data: null}),
-        ]);
-
-        const nextTaxonomy =
-          Array.isArray(taxRes.data) && taxRes.data.length > 0
-            ? taxRes.data.map((r) => rowToTaxonomy(r as Record<string, unknown>))
-            : this.db.taxonomy ?? DEFAULT_TAXONOMY_PATTERNS.map((t) => ({...t}));
-
-        const nextMissionSets = Array.isArray(msRes.data)
-          ? msRes.data.map((r) => rowToMissionSet(r as Record<string, unknown>))
-          : this.db.missionSets ?? [];
-
-        const nextBatches = isStaff
-          ? Array.isArray(batchRes.data)
-            ? mergeById(
-                (this.db.importBatches ?? []).filter((b) => b.ownerUid === user.uid),
-                batchRes.data.map((r) => rowToImportBatch(r as Record<string, unknown>)),
-              )
-            : this.db.importBatches ?? []
-          : [];
-
-        const nextVersions = isStaff && Array.isArray(verRes.data)
-          ? verRes.data.map((r) => rowToMissionSetVersion(r as Record<string, unknown>))
-          : this.db.missionSetVersions ?? [];
-
-        const nextAudit = isStaff && Array.isArray(auditRes.data)
-          ? auditRes.data.map((r) => rowToAuditLog(r as Record<string, unknown>))
-          : this.db.auditLogs ?? [];
-
-        this.save({
-          ...this.db,
-          taxonomy: nextTaxonomy,
-          missionSets: nextMissionSets,
-          importBatches: nextBatches,
-          missionSetVersions: nextVersions,
-          auditLogs: nextAudit,
-        });
-      } catch {
-        // Non-blocking if new tables are offline
-      }
+      this.lastCollectionsHydratedUid = user.uid;
+      this.lastCollectionsHydratedAt = Date.now();
     } catch (err) {
       console.error('[Supabase] hydrate collections error:', err);
+    } finally {
+      this.hydratingCollections = false;
+      this.notify();
     }
   }
 

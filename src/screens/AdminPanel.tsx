@@ -123,6 +123,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [tick, setTick] = React.useState(0);
   const [syncingStats, setSyncingStats] = React.useState(false);
   const [lastSyncedAt, setLastSyncedAt] = React.useState<string>('');
+  const isBgHydrating = dataService.isHydratingCollections();
+
+  // Auto-update dashboard live as background Stage 1 & Stage 2 hydration finishes
+  React.useEffect(() => {
+    return dataService.subscribe(() => {
+      setTick((t) => t + 1);
+    });
+  }, []);
+
   const refresh = () => {
     setTick((t) => t + 1);
     onRefreshApp();
@@ -387,13 +396,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={syncingStats}
+            disabled={syncingStats || isBgHydrating}
             onClick={() => void handleSyncLatestStats()}
             className="btn-tactile btn-jade text-xs py-2 px-3"
             title="Tải lại toàn bộ số liệu học sinh & lượt làm bài mới nhất từ Supabase"
           >
-            <RefreshCw className={`w-4 h-4 ${syncingStats ? 'animate-spin' : ''}`} />
-            {syncingStats ? 'Đang đồng bộ...' : lastSyncedAt ? `Đồng bộ (${lastSyncedAt})` : 'Đồng bộ số liệu'}
+            <RefreshCw className={`w-4 h-4 ${syncingStats || isBgHydrating ? 'animate-spin' : ''}`} />
+            {syncingStats || isBgHydrating
+              ? 'Đang đồng bộ...'
+              : lastSyncedAt
+                ? `Đồng bộ (${lastSyncedAt})`
+                : 'Đồng bộ số liệu'}
           </button>
           <button type="button" onClick={onPreviewAsStudent} className="btn-tactile btn-gold text-xs py-2 px-3.5">
             <Eye className="w-4 h-4" /> Xem như học viên

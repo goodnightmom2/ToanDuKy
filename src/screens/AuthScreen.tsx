@@ -1,5 +1,5 @@
 import React from 'react';
-import {KeyRound, LogIn, Shield, UserPlus} from 'lucide-react';
+import {KeyRound, Loader2, LogIn, Shield, UserPlus} from 'lucide-react';
 import {APP_NAME, ORG_INFO} from '../config.ts';
 import {dataService} from '../services/dataService.ts';
 import type {UserAccount} from '../types.ts';
@@ -301,8 +301,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({onAuthenticated, onBackTo
             )}
 
             <button type="submit" disabled={busy} className="btn-tactile btn-jade w-full">
-              <LogIn className="w-5 h-5" />
-              Đăng nhập
+              {busy ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  Đang đăng nhập...
+                </>
+              ) : (
+                <>
+                  <LogIn className="w-5 h-5" />
+                  Đăng nhập
+                </>
+              )}
             </button>
 
             <button
