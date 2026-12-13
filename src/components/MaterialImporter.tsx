@@ -3011,37 +3011,81 @@ export const MaterialImporter: React.FC<MaterialImporterProps> = ({
                   )}
 
                   {/* AI Independent Accuracy Verdict Box (Proposal / Teacher decision) */}
-                  {(item.ai_review_verdict || item.ai_review_note_vi) && (
-                    <div
-                      className={`p-2.5 rounded-xl border text-xs space-y-1 ${
-                        item.ai_review_verdict === 'mismatch'
-                          ? 'bg-[#FCE8E6] border-[#C8392B] text-[#99261B]'
-                          : item.ai_review_verdict === 'needs_check'
-                            ? 'bg-[#FFF5E2] border-[#D98A1F] text-[#7A4606]'
-                            : 'bg-[#EBF9F6] border-[#2E9C8A] text-[#145B4F]'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold">
-                        <span>
-                          {item.ai_review_verdict === 'mismatch'
-                            ? '✕ Nhận định AI: Phát hiện sai lệch giữa đề bài, đáp án hoặc lời giải gốc'
+                  {(item.ai_review_verdict || item.ai_review_note_vi) && (() => {
+                    const suggestedChoiceId = (
+                      item.code_verification?.suggestedOptionId ||
+                      item.ai_suggested_choice ||
+                      ''
+                    )
+                      .trim()
+                      .toLowerCase();
+                    const currentChoiceId = String(item.expected_answer?.choice ?? '').trim().toLowerCase();
+                    const suggestedOptObj =
+                      item.type === 'mcq' && suggestedChoiceId
+                        ? item.options?.find((o) => o.id === suggestedChoiceId)
+                        : undefined;
+                    const showQuickFixChoice = Boolean(
+                      suggestedOptObj && suggestedOptObj.id !== currentChoiceId,
+                    );
+                    return (
+                      <div
+                        className={`p-2.5 rounded-xl border text-xs space-y-1.5 ${
+                          item.ai_review_verdict === 'mismatch'
+                            ? 'bg-[#FCE8E6] border-[#C8392B] text-[#99261B]'
                             : item.ai_review_verdict === 'needs_check'
-                              ? '⚠ Nhận định AI: Cần giáo viên rà soát lại đề bài / đáp án / lời giải'
-                              : '✓ Nhận định AI: Câu hỏi, đáp án và lời giải gốc hợp lý, chính xác'}
-                        </span>
-                        {item.ai_suggested_answer && (
-                          <span className="px-2 py-0.5 rounded bg-white/85 border border-current/25 text-[11px]">
-                            Đáp án AI kiểm tra: <strong>{item.ai_suggested_answer}</strong>
+                              ? 'bg-[#FFF5E2] border-[#D98A1F] text-[#7A4606]'
+                              : 'bg-[#EBF9F6] border-[#2E9C8A] text-[#145B4F]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-extrabold">
+                          <span>
+                            {item.ai_review_verdict === 'mismatch'
+                              ? '✕ Nhận định thẩm định: Phát hiện sai lệch giữa đề bài, đáp án hoặc lời giải gốc'
+                              : item.ai_review_verdict === 'needs_check'
+                                ? '⚠ Nhận định thẩm định: Cần giáo viên rà soát lại đề bài / đáp án / lời giải'
+                                : '✓ Nhận định thẩm định: Câu hỏi, đáp án và lời giải gốc hợp lý, chính xác'}
                           </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {item.ai_suggested_answer && (
+                              <span className="px-2 py-0.5 rounded bg-white/85 border border-current/25 text-[11px]">
+                                Đáp án kiểm tra: <strong>{item.ai_suggested_answer}</strong>
+                              </span>
+                            )}
+                            {showQuickFixChoice && suggestedOptObj && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateDraft(item.id, (prev) => {
+                                    const next: QuestionItem = {
+                                      ...prev,
+                                      expected_answer: {...prev.expected_answer, choice: suggestedOptObj.id},
+                                      flags: (prev.flags ?? []).filter(
+                                        (f) => f !== 'answer_mismatch' && f !== 'missing_answer',
+                                      ),
+                                    };
+                                    const recheck = verifyQuestionWithSolvers(next);
+                                    next.code_verification = recheck.code_verification;
+                                    next.verified_by_code = recheck.verified_by_code;
+                                    next.ai_review_verdict = 'accurate';
+                                    next.ai_review_note_vi = `Đã cập nhật đáp án đúng sang phương án ${suggestedOptObj.id.toUpperCase()} (${suggestedOptObj.label}) khớp kết quả kiểm chứng.`;
+                                    return next;
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-[#145B4F] text-white text-[11px] font-extrabold hover:bg-[#1E7A6B]"
+                              >
+                                ✓ Đổi đáp án đúng thành {suggestedOptObj.id.toUpperCase()} ({suggestedOptObj.label})
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {item.ai_review_note_vi && (
+                          <div className="text-[11px] leading-relaxed">
+                            <MathText text={item.ai_review_note_vi} />
+                          </div>
                         )}
                       </div>
-                      {item.ai_review_note_vi && (
-                        <div className="text-[11px] leading-relaxed">
-                          <MathText text={item.ai_review_note_vi} />
-                        </div>
-                      )}
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Code Verification Detail */}
                   {item.code_verification && (

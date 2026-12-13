@@ -69,16 +69,19 @@ Quy tắc BẮT BUỘC:
 (5) HÌNH VẼ MINH HỌA (rất quan trọng với bài toán thực tế/vận dụng):
     - Nếu văn bản có dấu hiệu "[HÌNH_VẼ_1]", "[HÌNH_VẼ_2]"... thuộc câu nào: đặt needs_figure=true, điền "figure_image_index": 1 (số nguyên đúng theo chỉ số hình), và XÓA thẻ "[HÌNH_VẼ_...]" khỏi stem_latex.
     - Nếu đầu vào có ảnh trang PDF và câu hỏi có hình vẽ / sơ đồ (cây, tháp, đồi, tàu thuyền, sông, tam giác, "hình vẽ", "hình bên"): đặt needs_figure=true và BẮT BUỘC trả chính xác "figure_bbox": {"page": <số trang PDF>, "x": <0..1>, "y": <0..1>, "w": <0..1>, "h": <0..1>} bao trọn hình vẽ cùng các nhãn đỉnh/góc/số đo trên hình.
-(6) Trích givens (a, b, c, A_deg, B_deg, C_deg, R, r, S, d, alpha_deg, beta_deg, trig_fn, trig_value, quadrant, target, unit, decimal_places) để máy tự giải kiểm chứng.
+(6) Trích givens (a, b, c, A_deg, B_deg, C_deg, R, r, S, d, alpha_deg, beta_deg, trig_fn, trig_value, quadrant, target, unit, decimal_places) để máy tự giải kiểm chứng. Nếu góc ở dạng độ–phút như $56^\circ 16'$, BẮT BUỘC quy đổi thành số thập phân trong givens (ví dụ $56 + 16/60 = 56.2667$).
 (7) Phân loại theo danh mục taxonomy kèm theo: topic ("NEN"|"LG"|"COS"|"SIN"|"DT"|"MH"|"OUT"), pattern_id, level (1–4), skill_ids, anticipated_error_ids (E01–E12), hints_vi đúng 2 mức (mức 1 KHÔNG lộ đáp án), confidence (0..1), ai_reason. Ngoài Chương III -> topic="OUT", pattern_id="OUT-00".
 (8) Nếu trang có bảng "Đáp án / Lời giải": trả thêm mảng answer_key = [{"number":"1","part":"I","examCode":"","answer":"A","solution_vi":"...","page_pdf":1}].
-(9) THẨM ĐỊNH ĐỘC LẬP & BẢO TOÀN LỜI GIẢI GỐC (RẤT QUAN TRỌNG):
+(9) THẨM ĐỊNH ĐỘC LẬP, ĐỐI CHIẾU LÀM TRÒN & BẢO TOÀN LỜI GIẢI GỐC (RẤT QUAN TRỌNG):
     - "solution_vi": BẮT BUỘC GIỮ NGUYÊN lời giải gốc có trong tệp đề đưa lên (chỉ chuẩn hóa ký hiệu LaTeX cho đẹp, KHÔNG tự ý viết lại hay xóa lời giải gốc của giáo viên). Nếu tệp đề KHÔNG có lời giải gốc thì để "solution_vi": "".
-    - Tự giải độc lập để kiểm tra xem đề bài có hợp lệ về mặt Toán học không (điều kiện tam giác, góc 0°–180°, đủ dữ kiện) và đáp án + lời giải gốc trong tệp có khớp và chính xác không:
-      • "ai_review_verdict": "accurate" (đề bài hợp lệ, đáp án và lời giải gốc chính xác), "needs_check" (thiếu đáp án/lời giải gốc hoặc có điểm cần giáo viên rà soát lại), hoặc "mismatch" (phát hiện sai lệch giữa đề bài, đáp án gốc hoặc lời giải gốc).
-      • "ai_review_note_vi": Nhận định ngắn gọn 1–2 câu nêu rõ câu hỏi, đáp án và lời giải gốc đã đúng chưa; nếu có lỗi sai hoặc thiếu bước thì chỉ rõ vị trí sai.
-      • "ai_suggested_solution_vi": Đề xuất lời giải chuẩn của AI CHỈ KHI tệp gốc chưa có lời giải, lời giải gốc bị sai/thiếu bước, hoặc có cách trình bày ngắn gọn hơn để giáo viên tùy chọn dùng; nếu lời giải gốc đã chính xác và rõ ràng thì có thể để "" (hoặc ghi lời giải tham khảo ngắn).
-      • "ai_suggested_answer": Đáp án chuẩn mà AI tự giải kiểm chứng được (ví dụ "B" hoặc "20,78 m").
+    - Đối chiếu ĐỘC LẬP 3 yếu tố: (a) Kết quả tự tính theo công thức chuẩn, (b) Kết quả cuối cùng trong lời giải gốc, và (c) Các phương án trắc nghiệm A/B/C/D:
+      • QUY TẮC LÀM TRÒN: Khi kết quả tính ra là số thập phân (ví dụ $180{,}05\ \mathrm{m}$) và trong các phương án có giá trị làm tròn gần đúng nhất (ví dụ A. $180\ \mathrm{m}$, lệch $< 0{,}5$), thì phương án đó **LÀ ĐÁP ÁN ĐÚNG** — TUYỆT ĐỐI KHÔNG kết luận "không có đáp án nào đúng"!
+      • KHÔNG viết câu mâu thuẫn (như "180,04 là sai, kết quả đúng phải là 180,04"). Hãy chỉ rõ rạch ròi: lời giải gốc ĐÚNG hay SAI, và phương án đang đánh dấu trong file ĐÚNG hay bị chọn NHẦM sang phương án khác.
+      • "ai_review_verdict": "accurate" (đề bài hợp lệ, đáp án khớp — kể cả làm tròn — và lời giải gốc chính xác), "needs_check" (thiếu đáp án/lời giải gốc hoặc cần giáo viên kiểm tra thêm), hoặc "mismatch" (phát hiện phương án đang đánh dấu sai so với kết quả đúng, hoặc lời giải gốc tính sai).
+      • "ai_review_note_vi": Nhận định ngắn gọn 1–2 câu rõ ràng, không mâu thuẫn.
+      • "ai_suggested_choice": Nếu là câu trắc nghiệm (`mcq`), điền chữ cái phương án đúng ("A", "B", "C" hoặc "D") khớp gần đúng nhất với kết quả tính toán; để "" nếu không phải trắc nghiệm.
+      • "ai_suggested_solution_vi": Đề xuất lời giải chuẩn của AI CHỈ KHI tệp gốc chưa có lời giải hoặc lời giải gốc bị sai/thiếu bước; nếu lời giải gốc đã đúng và rõ ràng thì để "".
+      • "ai_suggested_answer": Đáp án chuẩn mà AI tự giải kiểm chứng được (ví dụ "A (180 m)" hoặc "2132,14 m").
 (10) Lược đồ JSON BẮT BUỘC trả về:
 {
   "items": [
@@ -99,6 +102,7 @@ Quy tắc BẮT BUỘC:
       "ai_review_note_vi": "Đề bài đủ dữ kiện; đáp án và lời giải gốc khớp với kết quả kiểm tra độc lập.",
       "ai_suggested_solution_vi": "",
       "ai_suggested_answer": "A",
+      "ai_suggested_choice": "A",
       "needs_figure": false,
       "figure_image_index": null,
       "figure_spec": null,
@@ -472,6 +476,7 @@ export async function POST(request: Request): Promise<Response> {
         ai_review_note_vi: fixLatexControlChars(item.ai_review_note_vi),
         ai_suggested_solution_vi: fixLatexControlChars(item.ai_suggested_solution_vi),
         ai_suggested_answer: fixLatexControlChars(item.ai_suggested_answer),
+        ai_suggested_choice: String(item.ai_suggested_choice ?? '').trim().toUpperCase().slice(0, 1) || undefined,
         source_excerpt: fixLatexControlChars(item.source_excerpt),
         figure_bbox: normalizeFigureBBox(item.figure_bbox, pagePdf),
         figure_image_index: figIdx,

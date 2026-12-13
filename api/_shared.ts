@@ -13,7 +13,7 @@ export const AI_STATIC_FALLBACK_CHAIN: string[] = [
   'gemini-4-hydrogen',
 ];
 export const DAILY_QUOTA_DEFAULT = 50;
-export const PROMPT_VERSION = 'v2.9';
+export const PROMPT_VERSION = 'v2.10';
 
 // In-memory cache of live generateContent models discovered per API key fingerprint
 const cachedDiscoveredModelsByKey = new Map<string, {fetchedAt: number; models: string[]}>();
@@ -435,6 +435,32 @@ export function safeParseAiJson<T = Record<string, unknown>>(raw: string): T {
   }
 }
 
+function stripOnlyUnmatchedClosingBraces(mathExpr: string): string {
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < mathExpr.length; i++) {
+    const ch = mathExpr[i];
+    if (ch === '\\' && i + 1 < mathExpr.length && (mathExpr[i + 1] === '{' || mathExpr[i + 1] === '}')) {
+      out += ch + mathExpr[i + 1];
+      i += 1;
+      continue;
+    }
+    if (ch === '{') {
+      depth += 1;
+      out += ch;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        out += ch;
+      }
+      // Drop ONLY stray unmatched `}` at depth 0 (e.g. `56^\circ}16'`), NEVER valid `\dfrac{...^\circ}{...}` braces!
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 export function fixLatexControlChars(val: unknown): string {
   if (typeof val !== 'string') return '';
   const fixedCtrl = val
@@ -442,15 +468,18 @@ export function fixLatexControlChars(val: unknown): string {
     .replace(/\f(?=(?:rac))/g, '\\f')
     .replace(/\r(?=(?:ight|ad|ho))/g, '\\r')
     .replace(/\x08(?=(?:egin|eta|ar))/g, '\\b');
-  // Normalize combining hats/arrows & stray `^\circ}` inside $...$ math segments without touching Vietnamese prose
-  return fixedCtrl.replace(/\$\$[\s\S]*?\$\$|\$[^$]+\$/g, (mathSeg) =>
-    mathSeg
+  // Normalize combining hats/arrows & stray unmatched `}` inside $...$ math segments without breaking valid `\dfrac{...^\circ}{...}`
+  return fixedCtrl.replace(/\$\$[\s\S]*?\$\$|\$[^$]+\$/g, (mathSeg) => {
+    const isBlock = mathSeg.startsWith('$$') && mathSeg.endsWith('$$');
+    const delim = isBlock ? '$$' : '$';
+    const inner = mathSeg.slice(delim.length, mathSeg.length - delim.length);
+    const cleaned = inner
       .replace(/([A-Za-z]{1,4})\s*[\u0302\u0306\u030c\u02c6\u2322\u2323\u0311]/g, '\\widehat{$1}')
       .replace(/([A-Za-z]{1,4})\s*[\u20d7\u20d6\u20e1]/g, '\\overrightarrow{$1}')
       .replace(/([A-Za-z]{1,4})\s*[\u0304\u0305]/g, '\\overline{$1}')
-      .replace(/[\u0300-\u036f\u20d0-\u20ff]/g, '')
-      .replace(/\^\\circ\}/g, '^\\circ '),
-  );
+      .replace(/[\u0300-\u036f\u20d0-\u20ff]/g, '');
+    return `${delim}${stripOnlyUnmatchedClosingBraces(cleaned)}${delim}`;
+  });
 }
 
 export function jsonResponse(body: unknown, status = 200): Response {

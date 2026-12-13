@@ -21,6 +21,65 @@ const cosD = (deg: number) => Math.cos(degToRad(deg));
 const tanD = (deg: number) => Math.tan(degToRad(deg));
 
 /**
+ * Parses a numeric value or DMS angle string (e.g. `56°16'`, `56^\circ 16'`, `56°16'30"`, `27{,}4`) into a number.
+ */
+export function parseNumberOrDms(raw: unknown): number | undefined {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : undefined;
+  }
+  if (typeof raw !== 'string') return undefined;
+  const s = raw.replace(/\$/g, '').replace(/\{,\}/g, '.').replace(/,/g, '.').trim();
+  if (!s) return undefined;
+
+  // DMS: 56°16' or 56^\circ 16'30"
+  const dmsMatch = s.match(
+    /^(-?\d+(?:\.\d+)?)\s*(?:°|\^\s*\{?\s*\\circ\s*\}?)\s*(\d+(?:\.\d+)?)\s*(?:'|′)(?:\s*(\d+(?:\.\d+)?)\s*(?:"|″|''))?/,
+  );
+  if (dmsMatch) {
+    const deg = Number(dmsMatch[1]);
+    const min = Number(dmsMatch[2]);
+    const sec = dmsMatch[3] ? Number(dmsMatch[3]) : 0;
+    if (Number.isFinite(deg) && Number.isFinite(min) && Number.isFinite(sec)) {
+      const sign = deg < 0 ? -1 : 1;
+      return sign * (Math.abs(deg) + min / 60 + sec / 3600);
+    }
+  }
+
+  const numMatch = s.match(/^-?\d+(?:\.\d+)?/);
+  if (numMatch) {
+    const v = Number(numMatch[0]);
+    return Number.isFinite(v) ? v : undefined;
+  }
+  return undefined;
+}
+
+function normalizeStructuredGivens(raw: StructuredGivens): StructuredGivens {
+  const rec = raw as Record<string, unknown>;
+  const n = (k: string) => parseNumberOrDms(rec[k]);
+  return {
+    ...raw,
+    a: n('a') ?? n('BC') ?? n('CB'),
+    b: n('b') ?? n('AC') ?? n('CA'),
+    c: n('c') ?? n('AB') ?? n('BA'),
+    A_deg: n('A_deg') ?? n('A'),
+    B_deg: n('B_deg') ?? n('B'),
+    C_deg: n('C_deg') ?? n('C'),
+    R: n('R'),
+    r: n('r'),
+    S: n('S'),
+    d: n('d'),
+    alpha_deg: n('alpha_deg') ?? n('alpha'),
+    beta_deg: n('beta_deg') ?? n('beta'),
+    trig_value: n('trig_value'),
+    decimal_places: n('decimal_places'),
+    v1: n('v1'),
+    v2: n('v2'),
+    t: n('t'),
+    value: n('value'),
+  };
+}
+
+/**
  * Deterministic solver registry keyed by Appendix A `pattern_id` + structured `givens`.
  * Covers: NEN-01/03, LG-01..04, COS-01..04, SIN-01..03, DT-01..05, MH-01..04.
  * Unsolvable high-order proofs / optimization (MH-05, MH-06, NEN-02, OUT-00) explicitly return `solved: false`.
@@ -32,7 +91,7 @@ export function solveByPatternAndGivens(
   if (!patternId || !givens) {
     return {solved: false, note_vi: 'Chưa có bộ giải hoặc thiếu số liệu cấu trúc (givens).'};
   }
-  const g = givens;
+  const g = normalizeStructuredGivens(givens);
   const pid = patternId.toUpperCase();
 
   switch (pid) {
@@ -465,13 +524,16 @@ export function solveByPatternAndGivens(
  */
 export function parseOptionNumericValue(label: string): number | null {
   const clean = label
+    .replace(/\{,\}/g, '.')
     .replace(/\$|,/g, (m) => (m === ',' ? '.' : ''))
-    .replace(/\\text\{[^}]*\}/g, '')
+    .replace(/\\(?:text|mathrm)\{[^}]*\}/g, '')
+    .replace(/\\(?:approx|simeq|sim)\s*/g, '')
     .replace(/\\circ|°|m²|m\^2|cm²|km|cm|m\b/gi, '')
+    .replace(/\s+/g, '')
     .trim();
 
-  // Simple fraction \frac{a}{b}
-  const fracMatch = clean.match(/^(-?\s*)\\frac\{(-?\d+(?:\.\d+)?)\}\{(-?\d+(?:\.\d+)?)\}$/);
+  // Simple fraction \frac{a}{b} or \dfrac{a}{b}
+  const fracMatch = clean.match(/^(-?)\\d?frac\{(-?\d+(?:\.\d+)?)\}\{(-?\d+(?:\.\d+)?)\}$/);
   if (fracMatch) {
     const sign = fracMatch[1].includes('-') ? -1 : 1;
     const num = Number(fracMatch[2]);
@@ -479,11 +541,12 @@ export function parseOptionNumericValue(label: string): number | null {
     if (den !== 0) return (sign * num) / den;
   }
 
-  // Coefficient * sqrt(n) e.g. 14\sqrt{2} or \sqrt{39}
-  const sqrtMatch = clean.match(/^(-?\d*(?:\.\d+)?)\\sqrt\{(\d+(?:\.\d+)?)\}$/);
+  // Coefficient * sqrt(n) e.g. 14\sqrt{2} or \sqrt{39} or 5√3
+  const sqrtMatch = clean.match(/^(-?\d*(?:\.\d+)?)(?:\\cdot|\*)?(?:\\sqrt\{(\d+(?:\.\d+)?)\}|√(\d+(?:\.\d+)?))$/);
   if (sqrtMatch) {
     const coef = sqrtMatch[1] === '' ? 1 : sqrtMatch[1] === '-' ? -1 : Number(sqrtMatch[1]);
-    return coef * Math.sqrt(Number(sqrtMatch[2]));
+    const rad = Number(sqrtMatch[2] ?? sqrtMatch[3]);
+    return coef * Math.sqrt(rad);
   }
 
   // Plain decimal number
@@ -493,6 +556,49 @@ export function parseOptionNumericValue(label: string): number | null {
     return Number.isFinite(v) ? v : null;
   }
   return null;
+}
+
+/**
+ * Extracts the final numerical result from a Vietnamese solution (e.g. `⇒ AB ≃ 180` or `≈ 2132,14 m`).
+ */
+export function extractFinalNumericFromSolution(solution?: string): number | null {
+  if (!solution) return null;
+  const s = solution.replace(/\{,\}/g, '.').replace(/(\d),(\d)/g, '$1.$2');
+  const matches = Array.from(
+    s.matchAll(/(?:\\approx|\\simeq|\\sim|≈|≃|=|xấp xỉ|bằng)\s*([+-]?\d+(?:\.\d+)?)\b/gi),
+  );
+  if (matches.length === 0) return null;
+  const last = Number(matches[matches.length - 1][1]);
+  return Number.isFinite(last) ? last : null;
+}
+
+function getOptionDecimalPlaces(label: string): number {
+  const m = label.replace(/\{,\}/g, '.').match(/\d+[.,](\d+)/);
+  return m ? m[1].length : 0;
+}
+
+/**
+ * Finds the MCQ option whose numeric value best matches `targetValue` within adaptive rounding tolerance.
+ */
+function findBestMatchingOption(
+  options: Array<{id: string; label: string}>,
+  targetValue: number,
+): {opt: {id: string; label: string}; value: number; diff: number} | null {
+  let best: {opt: {id: string; label: string}; value: number; diff: number} | null = null;
+  for (const opt of options) {
+    const val = parseOptionNumericValue(opt.label);
+    if (val === null) continue;
+    const dp = getOptionDecimalPlaces(opt.label);
+    // Adaptive rounding tolerance: integer options (e.g. 180 m for 180.05 m) allow <= 0.55; 1-dec <= 0.06; 2-dec <= 0.02
+    const roundTol = dp === 0 ? 0.55 : Math.pow(10, -dp) * 0.6;
+    const relTol = Math.abs(targetValue) * 0.005;
+    const tol = Math.max(roundTol, relTol, 0.02);
+    const diff = Math.abs(val - targetValue);
+    if (diff <= tol && (!best || diff < best.diff)) {
+      best = {opt, value: val, diff};
+    }
+  }
+  return best;
 }
 
 /**
@@ -512,28 +618,79 @@ export function verifyQuestionWithSolvers(item: QuestionItem): {
           ? item.givens.decimal_places
           : typeof item.expected_answer?.decimal_places === 'number'
             ? Number(item.expected_answer.decimal_places)
-            : 1;
+            : 2;
       const roundedCode = roundToPlaces(outcome.value, dp);
 
-      // Case A: MCQ — verify the chosen option matches the solver value
+      // Case A: MCQ — find best matching option (including nearest rounded integer/decimal) & compare with marked choice
       if (item.type === 'mcq' && item.options && item.options.length > 0) {
-        const chosenId = String(item.expected_answer?.choice ?? '');
+        const chosenId = String(item.expected_answer?.choice ?? '').trim().toLowerCase();
         const chosenOpt = item.options.find((o) => o.id === chosenId);
-        const optVal = chosenOpt ? parseOptionNumericValue(chosenOpt.label) : null;
-        if (optVal !== null) {
-          const tol = Math.max(0.06, Math.abs(outcome.value) * 0.01);
-          const isMatch = Math.abs(optVal - outcome.value) <= tol || Math.abs(optVal - roundedCode) <= tol;
+        const chosenVal = chosenOpt ? parseOptionNumericValue(chosenOpt.label) : null;
+        const bestMatch = findBestMatchingOption(item.options, outcome.value);
+        const bestLetter = bestMatch ? bestMatch.opt.id.toUpperCase() : '';
+
+        if (chosenOpt && bestMatch && chosenOpt.id === bestMatch.opt.id) {
+          return {
+            verified_by_code: 'pass',
+            code_verification: {
+              status: 'verified_match',
+              codeValue: roundToPlaces(outcome.value, 4),
+              aiValue: bestMatch.value,
+              roundedCodeValue: roundedCode,
+              formula_vi: outcome.formula_vi,
+              suggestedOptionId: bestMatch.opt.id,
+              suggestedOptionLabel: bestMatch.opt.label,
+              note_vi: `✓ Đã kiểm bằng code (${item.pattern_id}): ${outcome.formula_vi} ≈ ${roundedCode} — khớp phương án ${bestLetter} (${bestMatch.opt.label}).`,
+            },
+          };
+        }
+
+        if (chosenOpt && bestMatch && chosenOpt.id !== bestMatch.opt.id) {
+          return {
+            verified_by_code: 'fail',
+            code_verification: {
+              status: 'mismatch_flagged',
+              codeValue: roundToPlaces(outcome.value, 4),
+              aiValue: chosenVal ?? undefined,
+              roundedCodeValue: roundedCode,
+              formula_vi: outcome.formula_vi,
+              suggestedOptionId: bestMatch.opt.id,
+              suggestedOptionLabel: bestMatch.opt.label,
+              note_vi: `⚠ LỆCH ĐÁP ÁN (${item.pattern_id}): Code tính ra ${outcome.formula_vi} ≈ ${roundedCode} → khớp gần đúng nhất với phương án ${bestLetter} (${bestMatch.opt.label}), nhưng đang đánh dấu sai là ${chosenOpt.id.toUpperCase()} (${chosenOpt.label}).`,
+            },
+          };
+        }
+
+        if (!chosenOpt && bestMatch) {
+          return {
+            verified_by_code: 'pass',
+            code_verification: {
+              status: 'verified_match',
+              codeValue: roundToPlaces(outcome.value, 4),
+              aiValue: bestMatch.value,
+              roundedCodeValue: roundedCode,
+              formula_vi: outcome.formula_vi,
+              suggestedOptionId: bestMatch.opt.id,
+              suggestedOptionLabel: bestMatch.opt.label,
+              note_vi: `✓ Code tự giải (${item.pattern_id}): ${outcome.formula_vi} ≈ ${roundedCode} → xác định phương án gần đúng nhất là ${bestLetter} (${bestMatch.opt.label}).`,
+            },
+          };
+        }
+
+        if (chosenOpt && chosenVal !== null) {
+          const tol = Math.max(0.55, Math.abs(outcome.value) * 0.01);
+          const isMatch = Math.abs(chosenVal - outcome.value) <= tol || Math.abs(chosenVal - roundedCode) <= tol;
           return {
             verified_by_code: isMatch ? 'pass' : 'fail',
             code_verification: {
               status: isMatch ? 'verified_match' : 'mismatch_flagged',
               codeValue: roundToPlaces(outcome.value, 4),
-              aiValue: optVal,
+              aiValue: chosenVal,
               roundedCodeValue: roundedCode,
               formula_vi: outcome.formula_vi,
               note_vi: isMatch
-                ? `Đã kiểm bằng code (${item.pattern_id}): khớp phương án đúng (${outcome.formula_vi} ≈ ${roundedCode}).`
-                : `CẢNH BÁO LỆCH ĐÁP ÁN (${item.pattern_id}): Phương án đang chọn = ${optVal}, nhưng code giải ra ${roundedCode} (${outcome.formula_vi}).`,
+                ? `✓ Đã kiểm bằng code (${item.pattern_id}): khớp phương án ${chosenOpt.id.toUpperCase()} (${outcome.formula_vi} ≈ ${roundedCode}).`
+                : `⚠ LỆCH ĐÁP ÁN (${item.pattern_id}): Phương án đang chọn = ${chosenVal}, nhưng code giải ra ≈ ${roundedCode} (${outcome.formula_vi}).`,
             },
           };
         }
@@ -556,15 +713,51 @@ export function verifyQuestionWithSolvers(item: QuestionItem): {
             roundedCodeValue: roundedCode,
             formula_vi: outcome.formula_vi,
             note_vi: isMatch
-              ? `Đã kiểm bằng code (${item.pattern_id}): khớp ${roundedCode} (${outcome.formula_vi}).`
-              : `CẢNH BÁO LỆCH ĐÁP ÁN (${item.pattern_id}): Đáp án hiện tại = ${rawExpected}, nhưng code giải ra ${roundedCode} (${outcome.formula_vi}).`,
+              ? `✓ Đã kiểm bằng code (${item.pattern_id}): khớp ${roundedCode} (${outcome.formula_vi}).`
+              : `⚠ LỆCH ĐÁP ÁN (${item.pattern_id}): Đáp án hiện tại = ${rawExpected}, nhưng code giải ra ${roundedCode} (${outcome.formula_vi}).`,
           },
         };
       }
     }
   }
 
-  // 2. Fallback to existing deterministic verifier (`verifier.ts`)
+  // 2. Solution-vs-Option consistency check for MCQ when givens were incomplete
+  if (item.type === 'mcq' && item.options && item.options.length > 0 && item.solution_vi) {
+    const solVal = extractFinalNumericFromSolution(item.solution_vi);
+    if (solVal !== null) {
+      const bestMatch = findBestMatchingOption(item.options, solVal);
+      const chosenId = String(item.expected_answer?.choice ?? '').trim().toLowerCase();
+      const chosenOpt = item.options.find((o) => o.id === chosenId);
+      if (bestMatch && chosenOpt && chosenOpt.id !== bestMatch.opt.id) {
+        return {
+          verified_by_code: 'fail',
+          code_verification: {
+            status: 'mismatch_flagged',
+            codeValue: solVal,
+            roundedCodeValue: solVal,
+            suggestedOptionId: bestMatch.opt.id,
+            suggestedOptionLabel: bestMatch.opt.label,
+            note_vi: `⚠ Lời giải gốc cho kết quả ≈ ${solVal} (khớp phương án ${bestMatch.opt.id.toUpperCase()}: ${bestMatch.opt.label}), nhưng đáp án đang đánh dấu là ${chosenOpt.id.toUpperCase()} (${chosenOpt.label}).`,
+          },
+        };
+      }
+      if (bestMatch && !chosenOpt) {
+        return {
+          verified_by_code: 'pass',
+          code_verification: {
+            status: 'verified_match',
+            codeValue: solVal,
+            roundedCodeValue: solVal,
+            suggestedOptionId: bestMatch.opt.id,
+            suggestedOptionLabel: bestMatch.opt.label,
+            note_vi: `✓ Đối chiếu lời giải gốc (≈ ${solVal}): khớp phương án ${bestMatch.opt.id.toUpperCase()} (${bestMatch.opt.label}).`,
+          },
+        };
+      }
+    }
+  }
+
+  // 3. Fallback to existing deterministic verifier (`verifier.ts`)
   const legacy = verifyQuestionByCode(item);
   const status: VerifiedByCodeStatus =
     legacy.status === 'verified_match'

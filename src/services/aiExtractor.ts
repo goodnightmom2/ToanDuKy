@@ -47,6 +47,7 @@ export interface RawAiExtractedQuestion {
   ai_review_note_vi?: string;
   ai_suggested_solution_vi?: string;
   ai_suggested_answer?: string;
+  ai_suggested_choice?: string;
   needs_figure?: boolean;
   figure_image_index?: number;
   figure_spec?: FigureSpec;
@@ -401,6 +402,9 @@ export function mapV2ExtractedToQuestionDrafts(
         ? String(it.ai_suggested_solution_vi).trim()
         : undefined,
       ai_suggested_answer: it.ai_suggested_answer ? String(it.ai_suggested_answer).trim() : undefined,
+      ai_suggested_choice: it.ai_suggested_choice
+        ? String(it.ai_suggested_choice).trim().toLowerCase().slice(0, 1)
+        : undefined,
       anticipated_error_ids:
         Array.isArray(it.anticipated_error_ids) && it.anticipated_error_ids.length > 0
           ? it.anticipated_error_ids.map(String)
@@ -452,6 +456,53 @@ export function mapV2ExtractedToQuestionDrafts(
     const ver = verifyQuestionWithSolvers(draft);
     draft.code_verification = ver.code_verification;
     draft.verified_by_code = ver.verified_by_code;
+
+    // Reconcile LLM review verdict with deterministic TypeScript solver (exact math overrides LLM rounding errors!)
+    const sugOptId = ver.code_verification.suggestedOptionId;
+    const sugOptLabel = ver.code_verification.suggestedOptionLabel;
+    if (draft.type === 'mcq' && sugOptId) {
+      const currentChoice = String(draft.expected_answer?.choice ?? '').trim().toLowerCase();
+      if (!currentChoice) {
+        // File had missing answer key, but deterministic code unambiguously matched an option -> auto-select it!
+        draft.expected_answer = {choice: sugOptId};
+        flagsSet.delete('missing_answer');
+        draft.ai_suggested_choice = sugOptId;
+        draft.ai_suggested_answer = `${sugOptId.toUpperCase()} (${sugOptLabel ?? ''})`;
+        draft.ai_review_verdict = 'accurate';
+        draft.ai_review_note_vi = `File đề chưa đánh dấu sẵn đáp án; bộ giải Toán đã tính chính xác (${ver.code_verification.formula_vi ?? ''} ≈ ${ver.code_verification.roundedCodeValue}) và tự động chọn phương án gần đúng nhất là ${sugOptId.toUpperCase()} (${sugOptLabel ?? ''}).`;
+      } else if (currentChoice === sugOptId && ver.verified_by_code === 'pass') {
+        // Code confirmed the selected choice is mathematically accurate (even with integer/decimal rounding)
+        draft.ai_suggested_choice = sugOptId;
+        draft.ai_suggested_answer = `${sugOptId.toUpperCase()} (${sugOptLabel ?? ''})`;
+        if (draft.ai_review_verdict === 'mismatch') {
+          draft.ai_review_verdict = 'accurate';
+          draft.ai_review_note_vi = ver.code_verification.note_vi;
+        }
+      } else if (currentChoice !== sugOptId && ver.verified_by_code === 'fail') {
+        // Code proved the marked choice in the file is WRONG while another option matches (e.g. B=224m wrong, A=180m right!)
+        draft.ai_suggested_choice = sugOptId;
+        draft.ai_suggested_answer = `${sugOptId.toUpperCase()} (${sugOptLabel ?? ''})`;
+        draft.ai_review_verdict = 'mismatch';
+        const solNum = draft.solution_vi
+          ? Number(
+              (draft.solution_vi
+                .replace(/\{,\}/g, '.')
+                .replace(/(\d),(\d)/g, '$1.$2')
+                .match(/(?:\\approx|\\simeq|\\sim|≈|≃|=)\s*([+-]?\d+(?:\.\d+)?)\b(?!.*(?:\\approx|\\simeq|\\sim|≈|≃|=)\s*[+-]?\d)/i)?.[1] ??
+                'NaN'),
+            )
+          : NaN;
+        const codeVal = ver.code_verification.roundedCodeValue;
+        const solMatchesCode =
+          Number.isFinite(solNum) &&
+          typeof codeVal === 'number' &&
+          Math.abs(solNum - codeVal) <= Math.max(0.55, Math.abs(codeVal) * 0.01);
+        draft.ai_review_note_vi = solMatchesCode
+          ? `Lời giải gốc tính đúng (≈ ${codeVal}, khớp gần đúng nhất phương án ${sugOptId.toUpperCase()}: ${sugOptLabel}), nhưng đáp án đang đánh dấu trong file lại là ${currentChoice.toUpperCase()}. Bấm nút bên phải để đổi đáp án đúng sang ${sugOptId.toUpperCase()} và giữ nguyên lời giải gốc.`
+          : `Bộ giải Toán tính được ≈ ${codeVal} (${ver.code_verification.formula_vi ?? ''}), khớp gần đúng nhất với phương án ${sugOptId.toUpperCase()} (${sugOptLabel}), không khớp phương án đang chọn (${currentChoice.toUpperCase()}).`;
+      }
+    }
+
     if (ver.verified_by_code === 'fail') flagsSet.add('answer_mismatch');
     if (ver.verified_by_code === 'n/a' && !isOut) flagsSet.add('unverifiable_by_code');
 

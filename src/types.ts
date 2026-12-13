@@ -197,6 +197,8 @@ export interface CodeVerificationResult {
   formula_vi?: string;
   note_vi: string;
   hint1LeaksAnswer?: boolean;
+  suggestedOptionId?: string;
+  suggestedOptionLabel?: string;
 }
 
 export interface MathVerificationParams {
@@ -435,6 +437,7 @@ export interface QuestionItem {
   ai_review_note_vi?: string;
   ai_suggested_solution_vi?: string;
   ai_suggested_answer?: string;
+  ai_suggested_choice?: string;
 }
 
 export interface AttemptRecord {

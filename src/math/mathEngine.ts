@@ -299,8 +299,7 @@ export function sanitizeCombiningMarksInLatex(rawLatex: string): string {
     .replace(/([A-Za-z]{1,4})\s*[\u0302\u0306\u030c\u02c6\u2322\u2323\u0311]/g, '\\widehat{$1}')
     .replace(/([A-Za-z]{1,4})\s*[\u20d7\u20d6\u20e1]/g, '\\overrightarrow{$1}')
     .replace(/([A-Za-z]{1,4})\s*[\u0304\u0305]/g, '\\overline{$1}')
-    .replace(/[\u0300-\u036f\u20d0-\u20ff]/g, '')
-    .replace(/\^\\circ\}(?=\d|['′])/g, '^\\circ ');
+    .replace(/[\u0300-\u036f\u20d0-\u20ff]/g, '');
   return balanceLatexBraces(cleaned);
 }
 
